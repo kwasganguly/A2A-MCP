@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Automation Agent Documentation</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: linear-gradient(to right, #f0f9ff, #cbebff);
+      padding: 20px;
+      color: #333;
+    }
+    h1, h2, h3 {
+      color: #00509e;
+    }
+    h1 {
+      border-bottom: 2px solid #00509e;
+      padding-bottom: 10px;
+    }
+    pre {
+      background-color: #eef;
+      padding: 10px;
+      border-left: 5px solid #00509e;
+      overflow-x: auto;
+    }
+    .section {
+      margin-bottom: 30px;
+    }
+    .code {
+      font-family: "Courier New", Courier, monospace;
+      background-color: #f9f9f9;
+      padding: 10px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+    }
+    .highlight {
+      background-color: #fffbcc;
+      padding: 2px 4px;
+      border-radius: 3px;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <h1>Automation Agent Documentation</h1>
+
+  <div class="section">
+    <h2>Overview</h2>
+    <p>This documentation provides an in-depth explanation of the <span class="highlight">automation_agent.py</span>
+       script located in the <code>GenAI/a2a+mcp/</code> directory. The script sets up a web automation agent
+       that leverages an LLM (Language Model) for performing browser automation tasks using MCP (Model Context Protocol) tools.
+    </p>
+  </div>
+
+  <div class="section">
+    <h2>Dependencies</h2>
+    <ul>
+      <li>Python 3.7+ (with <code>asyncio</code> support)</li>
+      <li><code>python-dotenv</code> (to load environment variables from a <code>.env</code> file)</li>
+      <li>Google GenAI libraries:
+        <ul>
+          <li><code>google.genai.types</code> for content types</li>
+          <li><code>google.adk.agents.llm_agent</code> for the LLM agent</li>
+          <li><code>google.adk.runners.Runner</code> for managing agent execution</li>
+          <li><code>google.adk.sessions.InMemorySessionService</code> for session management</li>
+          <li><code>google.adk.artifacts.in_memory_artifact_service.InMemoryArtifactService</code> (optional)</li>
+          <li><code>google.adk.tools.mcp_tool.mcp_toolset.McpToolset</code> for interfacing with MCP tools</li>
+          <li><code>google.adk.tools.mcp_tool.mcp_toolset.StdioServerParameters</code> for server connection parameters</li>
+        </ul>
+      </li>
+    </ul>
+  </div>
+
+  <div class="section">
+    <h2>Code Structure and Explanation</h2>
+
+    <h3>1. Environment Setup and Imports</h3>
+    <p>
+      The script starts by importing required modules and loading environment variables using the <code>load_dotenv</code> function.
+      This ensures that configuration values from the <code>.env</code> file are available to the application.
+    </p>
+    <pre class="code">
+import asyncio
+from dotenv import load_dotenv
+from google.genai import types
+from google.adk.agents.llm_agent import LlmAgent
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.adk.artifacts.in_memory_artifact_service import InMemoryArtifactService
+from google.adk.tools.mcp_tool.mcp_toolset import McpToolset, StdioServerParameters
+
+load_dotenv('.env')
+    </pre>
+
+    <h3>2. Establishing the MCP Toolset</h3>
+    <p>
+      The <code>get_toolset_async</code> function creates a connection with the Puppeteer MCP server using the Node Package Manager (npx) and the <code>@hisma/server-puppeteer</code> package. It returns a configured toolset for use in the agent.
+    </p>
+    <pre class="code">
+async def get_toolset_async():
+    print("Attempting to connect to Puppeteer MCP server...")
+    toolset = McpToolset(
+        connection_params=StdioServerParameters(
+            command='npx',
+            args=["-y", "@hisma/server-puppeteer"]
+        )
+    )
+    print("McpToolset created successfully.")
+    return toolset
+    </pre>
+
+    <h3>3. Configuring the LLM Agent</h3>
+    <p>
+      The <code>get_agent_async</code> function utilizes the toolset to create an LLM-based agent.
+      The agent is initialized with a specific model (<code>gemini-2.0-flash</code>), a name, and instructions that dictate its role as a web automation assistant.
+    </p>
+    <pre class="code">
+async def get_agent_async():
+    toolset = await get_toolset_async()
+    root_agent = LlmAgent(
+        model='gemini-2.0-flash',
+        name='web_search_assistant',
+        instruction=(
+            "You are a web automation assistant. Use browser tools to navigate pages, click, and extract data. "
+            "Always try to solve user queries by using the tools instead of answering directly. "
+            "If the user asks for news or information from a website, open that site and extract the relevant parts."
+        ),
+        tools=[toolset]
+    )
+    return root_agent
+    </pre>
+
+    <h3>4. Running the Agent</h3>
+    <p>
+      The <code>async_main</code> function sets up an in-memory session, defines the user query for extracting the top 5 headlines from Google News,
+      and then uses a <code>Runner</code> to execute the agent. It iterates through the events produced during execution and prints them.
+    </p>
+    <pre class="code">
+async def async_main():
+    session_service = InMemorySessionService()
+    artifacts_service = InMemoryArtifactService()  # Optional
+
+    session = await session_service.create_session(
+        state={}, app_name='mcp_web_search_app', user_id='web_search'
+    )
+
+    query = (
+        "Go to [https://news.google.com](https://news.google.com) and extract the top 5 headlines from the homepage. "
+        "Use your browser automation tools to navigate and extract the text."
+    )
+    print(f"User Query: '{query}'")
+    content = types.Content(role='user', parts=[types.Part(text=query)])
+    root_agent = await get_agent_async()
+
+    runner = Runner(
+        app_name='mcp_web_search_app',
+        agent=root_agent,
+        artifact_service=artifacts_service,
+        session_service=session_service,
+    )
+
+    print("Running agent...")
+    events_async = runner.run_async(
+        session_id=session.id, user_id=session.user_id, new_message=content
+    )
+
+    async for event in events_async:
+        print(f"Event received: {event}")
+
+    print("Cleanup complete.")
+    </pre>
+
+    <h3>5. Script Execution and Error Handling</h3>
+    <p>
+      The main execution block uses <code>asyncio.run</code> to execute the <code>async_main</code> function.
+      Any exceptions during the run are caught and printed to ensure graceful error handling.
+    </p>
+    <pre class="code">
+if __name__ == '__main__':
+    try:
+        asyncio.run(async_main())
+    except Exception as e:
+        print(f"An error occurred: {e}")
+    </pre>
+  </div>
+
+  <div class="section">
+    <h2>How to Run This Script</h2>
+    <p>
+      Follow these steps to execute the automation agent:
+    </p>
+    <ol>
+      <li>Install the required dependencies using pip:
+        <pre class="code">pip install python-dotenv google-genai google-adk</pre>
+      </li>
+      <li>Ensure the <code>.env</code> file is present in the project directory.</li>
+      <li>Run the script:
+        <pre class="code">python automation_agent.py</pre>
+      </li>
+      <li>The script will connect to the MCP server, initialize the session, execute the query to extract headlines from Google News, and display agent events.</li>
+    </ol>
+  </div>
+
+  <div class="section">
+    <h2>Summary</h2>
+    <p>
+      This documentation outlines the structure and functionality of the automation agent, demonstrating how to integrate
+      advanced LLM capabilities with web automation tasks via MCP tools. It serves as both a technical reference and a guide for running the script.
+    </p>
+  </div>
+</body>
+</html>
